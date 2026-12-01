@@ -1,0 +1,309 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MNS Monitor USB - MMC5983MA</title>
+  <style>
+    :root {
+      --bg: #0f172a;
+      --card: #1e293b;
+      --border: #334155;
+      --text: #f8fafc;
+      --muted: #94a3b8;
+      --ok: #22c55e;
+      --err: #ef4444;
+      --accent: #38bdf8;
+      --gold: #facc15;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 14px; max-width: 900px; margin: 0 auto; }
+
+    header {
+      display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center;
+      gap: 10px; background: var(--card); padding: 14px; border-radius: 12px;
+      border: 1px solid var(--border); margin-bottom: 14px;
+    }
+    .title h1 { font-size: 1.1rem; font-weight: 700; }
+    .title p { font-size: 0.8rem; color: var(--muted); margin-top: 2px; }
+
+    .controls { display: flex; gap: 8px; align-items: center; }
+    select, button {
+      padding: 10px 14px; border-radius: 8px; border: 1px solid var(--border);
+      font-size: 0.9rem; font-weight: 600; cursor: pointer;
+    }
+    select { background: var(--bg); color: var(--text); }
+    #btnConnect { background: var(--accent); color: #0f172a; border: none; }
+    #btnConnect.connected { background: var(--err); color: #fff; }
+
+    .status-bar {
+      display: flex; justify-content: space-between; font-size: 0.8rem; color: var(--muted);
+      margin-bottom: 12px; padding: 0 4px;
+    }
+    .warning-banner {
+      background: rgba(239, 68, 68, 0.15); border: 1px solid var(--err); color: #fecaca;
+      padding: 12px; border-radius: 10px; font-size: 0.85rem; margin-bottom: 14px; display: none;
+    }
+
+    .grid {
+      display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 10px;
+    }
+    .card {
+      background: var(--card); border: 1px solid var(--border); border-radius: 10px;
+      padding: 12px; transition: border-color 0.2s;
+    }
+    .card.offline { opacity: 0.55; border-color: var(--err); }
+    .card-header {
+      display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;
+    }
+    .ch-name { font-weight: 700; font-size: 1rem; }
+    .badge {
+      font-size: 0.72rem; font-weight: 700; padding: 2px 8px; border-radius: 999px;
+      background: rgba(148, 163, 184, 0.2); color: var(--muted);
+    }
+    .badge.ok { background: rgba(34, 197, 94, 0.2); color: var(--ok); }
+    .badge.err { background: rgba(239, 68, 68, 0.2); color: var(--err); }
+
+    .mag-total {
+      display: flex; justify-content: space-between; align-items: baseline;
+      margin-bottom: 6px; font-size: 0.85rem; color: var(--muted);
+    }
+    .mag-total strong { color: var(--gold); font-size: 1.15rem; font-variant-numeric: tabular-nums; }
+
+    .bar-bg {
+      width: 100%; height: 8px; background: var(--bg); border-radius: 4px;
+      overflow: hidden; margin-bottom: 10px;
+    }
+    .bar-fill {
+      height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent), var(--gold));
+      transition: width 0.08s linear;
+    }
+
+    .axes {
+      display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px;
+      background: var(--bg); padding: 8px; border-radius: 8px; text-align: center;
+      font-variant-numeric: tabular-nums;
+    }
+    .axis span { display: block; font-size: 0.7rem; color: var(--muted); }
+    .axis strong { font-size: 0.85rem; }
+    .ax-x strong { color: #f87171; }
+    .ax-y strong { color: #4ade80; }
+    .ax-z strong { color: #60a5fa; }
+
+    details {
+      margin-top: 16px; background: var(--card); border: 1px solid var(--border);
+      border-radius: 10px; padding: 10px;
+    }
+    summary { cursor: pointer; font-size: 0.85rem; color: var(--muted); font-weight: 600; }
+    pre {
+      margin-top: 8px; font-size: 0.75rem; color: #cbd5e1; max-height: 160px;
+      overflow-y: auto; white-space: pre-wrap; font-family: monospace;
+    }
+  </style>
+</head>
+<body>
+
+  <header>
+    <div class="title">
+      <h1>MNS Diagnóstico USB</h1>
+      <p>Array MMC5983MA • STM32F412</p>
+    </div>
+    <div class="controls">
+      <select id="channelCount" title="Cantidad de sensores">
+        <option value="9" selected>9 Sensores</option>
+        <option value="15">15 Sensores</option>
+      </select>
+      <button id="btnConnect">Conectar USB</button>
+    </div>
+  </header>
+
+  <div id="apiWarning" class="warning-banner">
+    Este navegador no soporta <b>Web Serial API</b>. En Android abre este archivo usando <b>Google Chrome</b> (y asegúrate de cargarlo vía <code>https://</code> o <code>localhost</code>; ver instrucciones).
+  </div>
+
+  <div class="status-bar">
+    <span id="connStatus">Estado: Desconectado</span>
+    <span id="fpsCounter">Tramas: 0/s</span>
+  </div>
+
+  <main id="sensorGrid" class="grid"></main>
+
+  <details>
+    <summary>Ver terminal serie cruda (Debug)</summary>
+    <pre id="rawLog">Esperando conexión...</pre>
+  </details>
+
+  <script>
+    const btnConnect = document.getElementById("btnConnect");
+    const channelSelect = document.getElementById("channelCount");
+    const sensorGrid = document.getElementById("sensorGrid");
+    const connStatus = document.getElementById("connStatus");
+    const fpsCounter = document.getElementById("fpsCounter");
+    const rawLog = document.getElementById("rawLog");
+    const apiWarning = document.getElementById("apiWarning");
+
+    let port = null;
+    let reader = null;
+    let keepReading = false;
+    let frameCount = 0;
+
+    // Regex idéntica a la del script Python para leer la salida del STM32
+    const LINE_REGEX = /CH(\d+)\s+\[(OK|ERR)\s*\]:\s*X=([+-]?\d+\.\d+)\s*G\s*\|\s*Y=([+-]?\d+\.\d+)\s*G\s*\|\s*Z=([+-]?\d+\.\d+)\s*G\s*\|\s*T=\s*([+-]?\d+\.\d+)\s*C/;
+
+    if (!("serial" in navigator)) {
+      apiWarning.style.display = "block";
+    }
+
+    // Genera las tarjetas HTML según la cantidad de sensores elegida
+    function renderCards(count) {
+      sensorGrid.innerHTML = "";
+      for (let i = 1; i <= count; i++) {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.id = `card-${i}`;
+        card.innerHTML = `
+          <div class="card-header">
+            <span class="ch-name">CH${i}</span>
+            <div>
+              <span id="temp-${i}" style="font-size:0.8rem; color:var(--muted); margin-right:6px;">--.- °C</span>
+              <span id="badge-${i}" class="badge">WAIT</span>
+            </div>
+          </div>
+          <div class="mag-total">
+            <span>Resultante |B|</span>
+            <strong id="btot-${i}">0.000 G</strong>
+          </div>
+          <div class="bar-bg"><div id="bar-${i}" class="bar-fill"></div></div>
+          <div class="axes">
+            <div class="axis ax-x"><span>X (G)</span><strong id="x-${i}">0.000</strong></div>
+            <div class="axis ax-y"><span>Y (G)</span><strong id="y-${i}">0.000</strong></div>
+            <div class="axis ax-z"><span>Z (G)</span><strong id="z-${i}">0.000</strong></div>
+          </div>
+        `;
+        sensorGrid.appendChild(card);
+      }
+    }
+
+    channelSelect.addEventListener("change", () => renderCards(Number(channelSelect.value)));
+    renderCards(9);
+
+    // Contador de actualizaciones por segundo
+    setInterval(() => {
+      fpsCounter.textContent = `Lecturas: ${frameCount}/s`;
+      frameCount = 0;
+    }, 1000);
+
+    function updateSensorUI(ch, isOk, x, y, z, temp) {
+      // Si llega un canal mayor al seleccionado (ej. CH10..CH15), expandir automáticamente
+      if (ch > Number(channelSelect.value) && ch <= 15) {
+        channelSelect.value = "15";
+        renderCards(15);
+      }
+
+      const card = document.getElementById(`card-${ch}`);
+      if (!card) return;
+
+      const badge = document.getElementById(`badge-${ch}`);
+      badge.textContent = isOk ? "OK" : "ERR";
+      badge.className = `badge ${isOk ? "ok" : "err"}`;
+      card.classList.toggle("offline", !isOk);
+
+      const bTotal = Math.hypot(x, y, z);
+      document.getElementById(`btot-${ch}`).textContent = `${bTotal.toFixed(3)} G`;
+      document.getElementById(`temp-${ch}`).textContent = `${temp.toFixed(1)} °C`;
+      document.getElementById(`x-${ch}`).textContent = x.toFixed(3);
+      document.getElementById(`y-${ch}`).textContent = y.toFixed(3);
+      document.getElementById(`z-${ch}`).textContent = z.toFixed(3);
+
+      // Barra escalada de 0 a 8 Gauss (rango máximo del MMC5983MA)
+      const pct = Math.min(100, (bTotal / 8.0) * 100);
+      document.getElementById(`bar-${ch}`).style.width = `${pct}%`;
+      frameCount++;
+    }
+
+    async function readLoop() {
+      const textDecoder = new TextDecoderStream();
+      const readableStreamClosed = port.readable.pipeTo(textDecoder.writable);
+      reader = textDecoder.readable.getReader();
+
+      let lineBuffer = "";
+      try {
+        while (keepReading) {
+          const { value, done } = await reader.read();
+          if (done) break;
+          if (value) {
+            lineBuffer += value;
+            const lines = lineBuffer.split(/\r?\n/);
+            lineBuffer = lines.pop(); // Guardar fragmento incompleto
+
+            for (const rawLine of lines) {
+              // Limpiar códigos de escape ANSI (\033[2J\033[H) enviados por el STM32
+              const cleanLine = rawLine.replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").trim();
+              if (!cleanLine) continue;
+
+              const match = cleanLine.match(LINE_REGEX);
+              if (match) {
+                updateSensorUI(
+                  Number(match[1]),
+                  match[2] === "OK",
+                  parseFloat(match[3]),
+                  parseFloat(match[4]),
+                  parseFloat(match[5]),
+                  parseFloat(match[6])
+                );
+              }
+              // Mostrar últimas líneas en la consola desplegable
+              if (rawLog.parentElement.open) {
+                rawLog.textContent = (rawLog.textContent + "\n" + cleanLine).slice(-1500);
+                rawLog.scrollTop = rawLog.scrollHeight;
+              }
+            }
+          }
+        }
+      } catch (err) {
+        connStatus.textContent = `Error: ${err.message}`;
+      } finally {
+        reader.releaseLock();
+        await readableStreamClosed.catch(() => {});
+      }
+    }
+
+    async function disconnect() {
+      keepReading = false;
+      if (reader) {
+        await reader.cancel().catch(() => {});
+      }
+      if (port) {
+        await port.close().catch(() => {});
+        port = null;
+      }
+      btnConnect.textContent = "Conectar USB";
+      btnConnect.classList.remove("connected");
+      connStatus.textContent = "Estado: Desconectado";
+    }
+
+    btnConnect.addEventListener("click", async () => {
+      if (port) {
+        await disconnect();
+        return;
+      }
+      try {
+        // Filtrar por VID de STMicroelectronics (0x0483) o mostrar todos si no coincide
+        port = await navigator.serial.requestPort({
+          filters: [{ usbVendorId: 0x0483 }]
+        }).catch(() => navigator.serial.requestPort());
+
+        await port.open({ baudRate: 115200 });
+        keepReading = true;
+        btnConnect.textContent = "Desconectar";
+        btnConnect.classList.add("connected");
+        connStatus.textContent = "Estado: Conectado (115200 bps)";
+        rawLog.textContent = "";
+        readLoop();
+      } catch (err) {
+        connStatus.textContent = `Cancelado o error: ${err.message}`;
+      }
+    });
+  </script>
+</body>
+</html>
